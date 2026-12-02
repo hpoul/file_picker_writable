@@ -1,5 +1,18 @@
 ## Unreleased
 
+* Android: `writeFile` / `writeFileWithIdentifier` (and the initial write
+  of `openFileForCreate`) no longer truncate the document before writing.
+  Where the provider hands out a regular file for `"rw"` (local storage,
+  Downloads), the new bytes are written over the old ones, synced, and
+  only then is the old tail cut off; space is reserved first, so a full
+  disk fails the save with the document unchanged. The document never
+  passes through empty or shorter than it was. A process killed in the
+  middle of the copy still leaves new bytes over an old tail: the
+  overwrite is not atomic, which SAF cannot offer for a picked document.
+  Providers that refuse `"rw"` keep the old truncating write (`"wt"`,
+  `"w"` before Android 10), now also cut to length and synced. A failed
+  write now closes the descriptor with an error, so a provider that
+  listens for it can skip committing (uploading) a partial file.
 * **Experimental** (`@experimental`, may change in any minor release until
   it graduates; see `doc/scope-registry-plan.md` §8): directory picking and
   held access scopes, on Android and iOS. macOS and other platforms throw
