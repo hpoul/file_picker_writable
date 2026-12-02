@@ -425,7 +425,9 @@ class FilePickerWritableImpl(
    * `"rw"` gets today's truncating stream (`"wt"` from Android 10, `"w"`
    * before: issue #23, https://issuetracker.google.com/issues/135714729).
    * A pipe, from either mode, is written in order: its provider decides
-   * what to commit.
+   * what to commit. A `"rw"` descriptor that takes the new bytes but cannot
+   * truncate (a proxy file descriptor) is finished by the truncating
+   * stream too, and one that cannot `fsync` is written without.
    *
    * Any failure closes the descriptor with an error
    * (`ParcelFileDescriptor.closeWithError`), so a provider that commits on
@@ -443,20 +445,28 @@ class FilePickerWritableImpl(
       null
     }
     if (inPlace != null && inPlace.statSize >= 0) {
-      writeThenClose(inPlace) { pfd ->
-        val length = source.inputStream().use { input ->
-          DocumentOverwrite.overwrite(
-            FileOutputStream(pfd.fileDescriptor).channel,
-            input,
-            source.length(),
-            reserve = { expected -> reserveSpace(pfd, expected) }
-          )
+      try {
+        writeThenClose(inPlace) { pfd ->
+          val length = source.inputStream().use { input ->
+            DocumentOverwrite.overwrite(
+              FileOutputStream(pfd.fileDescriptor).channel,
+              input,
+              source.length(),
+              reserve = { expected -> reserveSpace(pfd, expected) },
+              sync = { syncIfSupported(pfd) }
+            )
+          }
+          plugin.logDebug("Overwrote $uri in place: $length bytes.")
         }
-        plugin.logDebug("Overwrote $uri in place: $length bytes, synced.")
+        return
+      } catch (e: DocumentOverwrite.TailNotCutException) {
+        // The new bytes are in, but this descriptor cannot truncate (a
+        // proxy file descriptor has no ftruncate), so a shorter save
+        // still carries the old tail. Only a truncating open finishes it.
+        plugin.logDebug("No truncate on the \"rw\" descriptor for $uri, " +
+          "finishing with a truncating write.", e)
       }
-      return
-    }
-    if (inPlace != null) {
+    } else if (inPlace != null) {
       // A pipe: in order, nothing to sync or truncate.
       writeThenClose(inPlace) { pfd ->
         source.inputStream().use { input -> input.copyTo(FileOutputStream(pfd.fileDescriptor)) }
@@ -483,8 +493,30 @@ class FilePickerWritableImpl(
           Os.ftruncate(pfd.fileDescriptor, length)
         }
         // Durable before success is reported.
-        Os.fsync(pfd.fileDescriptor)
+        syncIfSupported(pfd)
       }
+    }
+  }
+
+  /**
+   * `fsync`, where the descriptor has one. A file that cannot sync answers
+   * `EINVAL` (fsync(2); also the default
+   * `ProxyFileDescriptorCallback.onFsync`, so any provider that serves
+   * documents through `StorageManager.openProxyFileDescriptor` without
+   * overriding it): that is logged and the save goes on, as it did before
+   * saves were synced at all. Any other error (`EIO`, `ENOSPC`) fails the
+   * save.
+   */
+  private fun syncIfSupported(pfd: ParcelFileDescriptor) {
+    try {
+      Os.fsync(pfd.fileDescriptor)
+    } catch (e: ErrnoException) {
+      if (e.errno != OsConstants.EINVAL && e.errno != OsConstants.ENOSYS &&
+        e.errno != OsConstants.EROFS
+      ) {
+        throw IOException("fsync failed: ${e.message}", e)
+      }
+      plugin.logDebug("No fsync on this descriptor (${e.message}); not synced.")
     }
   }
 

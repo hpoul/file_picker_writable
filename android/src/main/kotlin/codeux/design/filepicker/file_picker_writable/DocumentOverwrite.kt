@@ -33,7 +33,8 @@ object DocumentOverwrite {
   /**
    * Overwrites [channel]'s file with all of [source] and returns the new
    * length. [expectedLength] is what [reserve] gets; the file ends at what
-   * [source] actually yielded.
+   * [source] actually yielded. Throws [TailNotCutException] when the new
+   * bytes are written and synced but the final truncate failed.
    */
   fun overwrite(
     channel: FileChannel,
@@ -71,9 +72,22 @@ object DocumentOverwrite {
     }
     sync()
     if (channel.size() > position) {
-      channel.truncate(position)
+      try {
+        channel.truncate(position)
+      } catch (e: IOException) {
+        throw TailNotCutException(position, e)
+      }
       sync()
     }
     return position
   }
+
+  /**
+   * All [written] new bytes are in the file and synced, but the old tail
+   * behind them could not be cut off: the descriptor does not truncate (a
+   * `StorageManager.openProxyFileDescriptor` file has no `ftruncate`). The
+   * caller has to finish the save another way, a truncating open.
+   */
+  class TailNotCutException(val written: Long, cause: IOException) :
+    IOException("Wrote $written bytes, but could not cut the old tail off: $cause", cause)
 }
