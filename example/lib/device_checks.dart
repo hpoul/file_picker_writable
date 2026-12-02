@@ -270,6 +270,27 @@ Future<void> runDeviceChecks(FileInfo directory) async {
       'writeFile child probe.json',
       () => write(probe.identifier, '{"written":"${DateTime.now()}"}'),
     );
+    // writeFileWithIdentifier over a shorter, then a longer old file: the
+    // in-place overwrite ("rw", then truncate) must leave exactly the new
+    // bytes, no old tail. Ends with probe.json's usual content.
+    await step('overwrite probe.json short→long→short', () async {
+      final results = <String>[];
+      for (final content in ['L' * 300000, '{"written":"${DateTime.now()}"}']) {
+        await plugin.writeFile(
+          identifier: probe.identifier,
+          writer: (file) => file.writeAsString(content),
+        );
+        final back = await plugin.readFile(
+          identifier: probe.identifier,
+          reader: (info, file) async => file.readAsStringSync(),
+        );
+        results.add(
+          '${content.length} → ${back.length} '
+          '${back == content ? 'equal' : 'DIFFERS'}',
+        );
+      }
+      return results.join(', ');
+    });
   }
   ChildEntry? leaf;
   if (nested != null) {

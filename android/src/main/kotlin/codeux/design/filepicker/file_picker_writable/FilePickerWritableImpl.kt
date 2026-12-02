@@ -7,14 +7,17 @@ import android.content.ClipData
 import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
+import android.content.res.AssetFileDescriptor
 import android.database.Cursor
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.os.Looper
+import android.os.ParcelFileDescriptor
 import android.os.storage.StorageManager
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
+import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
 import android.view.DragEvent
@@ -29,6 +32,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
 
 interface ContextProvider : CoroutineScope {
   val activity: Activity?
@@ -403,18 +408,159 @@ class FilePickerWritableImpl(
     if (!file.exists()) {
       throw FilePickerException("File at source not found. $file")
     }
-    val contentResolver = requireContext().contentResolver
+    writeDocument(requireContext().contentResolver, fileUri, file)
+    return copyContentUriAndReturnFileInfo(fileUri)
+  }
+
+  /**
+   * Replaces the content of the document at [uri] with [source]'s bytes so
+   * that a failed or interrupted save cannot leave it empty or cut short
+   * where the provider allows it.
+   *
+   * First choice: `"rw"`, which no AOSP provider truncates at open. On a
+   * regular-file descriptor (local storage, Downloads, a provider's cache
+   * file) [DocumentOverwrite] writes over the old bytes, syncs, and only
+   * then truncates the tail; space is reserved before the first byte, so
+   * a full disk leaves the document untouched. A provider that refuses
+   * `"rw"` gets today's truncating stream (`"wt"` from Android 10, `"w"`
+   * before: issue #23, https://issuetracker.google.com/issues/135714729).
+   * A pipe, from either mode, is written in order: its provider decides
+   * what to commit. A `"rw"` descriptor that takes the new bytes but cannot
+   * truncate (a proxy file descriptor) is finished by the truncating
+   * stream too, and one that cannot `fsync` is written without.
+   *
+   * Any failure closes the descriptor with an error
+   * (`ParcelFileDescriptor.closeWithError`), so a provider that commits on
+   * close (an upload) and listens for the close status is told not to
+   * commit a partial file. A plain close would report success.
+   */
+  @WorkerThread
+  private fun writeDocument(contentResolver: ContentResolver, uri: Uri, source: File) {
+    val inPlace = try {
+      contentResolver.openFileDescriptor(uri, "rw")
+    } catch (e: SecurityException) {
+      throw e
+    } catch (e: Exception) {
+      plugin.logDebug("No \"rw\" descriptor for $uri, falling back to a truncating write.", e)
+      null
+    }
+    if (inPlace != null && inPlace.statSize >= 0) {
+      try {
+        writeThenClose(inPlace) { pfd ->
+          val length = source.inputStream().use { input ->
+            DocumentOverwrite.overwrite(
+              FileOutputStream(pfd.fileDescriptor).channel,
+              input,
+              source.length(),
+              reserve = { expected -> reserveSpace(pfd, expected) },
+              sync = { syncIfSupported(pfd) }
+            )
+          }
+          plugin.logDebug("Overwrote $uri in place: $length bytes.")
+        }
+        return
+      } catch (e: DocumentOverwrite.TailNotCutException) {
+        // The new bytes are in, but this descriptor cannot truncate (a
+        // proxy file descriptor has no ftruncate), so a shorter save
+        // still carries the old tail. Only a truncating open finishes it.
+        plugin.logDebug("No truncate on the \"rw\" descriptor for $uri, " +
+          "finishing with a truncating write.", e)
+      }
+    } else if (inPlace != null) {
+      // A pipe: in order, nothing to sync or truncate.
+      writeThenClose(inPlace) { pfd ->
+        source.inputStream().use { input -> input.copyTo(FileOutputStream(pfd.fileDescriptor)) }
+      }
+      return
+    }
     // with Android 10 and later, use wt
     // https://issuetracker.google.com/issues/135714729?pli=1
     // https://github.com/hpoul/file_picker_writable/issues/23
     val writeMode = "wt".takeIf { Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q } ?: "w"
-    contentResolver.openOutputStream(fileUri, writeMode).use { output ->
-      require(output != null)
-      file.inputStream().use { input ->
-        input.copyTo(output)
+    // The asset descriptor, as openOutputStream used: it also takes a
+    // provider that answers with a sub-range of a file.
+    val afd = contentResolver.openAssetFileDescriptor(uri, writeMode)
+      ?: throw FilePickerException("Unable to open $uri for writing ($writeMode).")
+    writeThenClose(afd.parcelFileDescriptor) { pfd ->
+      val output = afd.createOutputStream()
+      val length = source.inputStream().use { input -> input.copyTo(output) }
+      output.flush()
+      val wholeFile = afd.startOffset == 0L &&
+        afd.declaredLength == AssetFileDescriptor.UNKNOWN_LENGTH
+      if (wholeFile && pfd.statSize >= 0) {
+        // "w" may not truncate (issue #23): cut a longer old tail off.
+        if (pfd.statSize > length) {
+          Os.ftruncate(pfd.fileDescriptor, length)
+        }
+        // Durable before success is reported.
+        syncIfSupported(pfd)
       }
     }
-    return copyContentUriAndReturnFileInfo(fileUri)
+  }
+
+  /**
+   * `fsync`, where the descriptor has one. A file that cannot sync answers
+   * `EINVAL` (fsync(2); also the default
+   * `ProxyFileDescriptorCallback.onFsync`, so any provider that serves
+   * documents through `StorageManager.openProxyFileDescriptor` without
+   * overriding it): that is logged and the save goes on, as it did before
+   * saves were synced at all. Any other error (`EIO`, `ENOSPC`) fails the
+   * save.
+   */
+  private fun syncIfSupported(pfd: ParcelFileDescriptor) {
+    try {
+      Os.fsync(pfd.fileDescriptor)
+    } catch (e: ErrnoException) {
+      if (e.errno != OsConstants.EINVAL && e.errno != OsConstants.ENOSYS &&
+        e.errno != OsConstants.EROFS
+      ) {
+        throw IOException("fsync failed: ${e.message}", e)
+      }
+      plugin.logDebug("No fsync on this descriptor (${e.message}); not synced.")
+    }
+  }
+
+  /**
+   * Runs [write] on [pfd] and closes it: normally on success, with an
+   * error on failure, so the provider learns the write did not finish.
+   */
+  private inline fun writeThenClose(
+    pfd: ParcelFileDescriptor,
+    write: (ParcelFileDescriptor) -> Unit
+  ) {
+    try {
+      write(pfd)
+    } catch (e: Throwable) {
+      try {
+        pfd.closeWithError("Write failed: $e")
+      } catch (closeError: Exception) {
+        plugin.logDebug("closeWithError failed", closeError)
+      }
+      throw e
+    }
+    pfd.close()
+  }
+
+  /**
+   * Reserves [length] bytes for the file behind [pfd] before a byte of it
+   * changes: `ENOSPC` / `EDQUOT` here means the old content is still
+   * whole. A file system or FUSE daemon without `fallocate` skips the
+   * check (the write itself may then still run out of space, part way).
+   */
+  private fun reserveSpace(pfd: ParcelFileDescriptor, length: Long) {
+    if (length <= 0) {
+      return
+    }
+    try {
+      Os.posix_fallocate(pfd.fileDescriptor, 0, length)
+    } catch (e: ErrnoException) {
+      if (e.errno == OsConstants.ENOSPC || e.errno == OsConstants.EDQUOT ||
+        e.errno == OsConstants.EFBIG
+      ) {
+        throw IOException("Not enough space to save $length bytes; the document is unchanged.", e)
+      }
+      plugin.logDebug("No space reservation (fallocate: ${e.message}); writing without.")
+    }
   }
 
   @WorkerThread
