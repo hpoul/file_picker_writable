@@ -1,4 +1,4 @@
-## Unreleased
+## 2.3.0
 
 * Android: `writeFile` / `writeFileWithIdentifier` (and the initial write
   of `openFileForCreate`) no longer truncate the document before writing.
