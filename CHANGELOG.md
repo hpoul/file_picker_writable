@@ -1,3 +1,12 @@
+## Unreleased
+
+* Android: `writeFile`, `writeFileWithIdentifier` and `openFileForCreate` no
+  longer leave a copy of the written document in the app's cache directory.
+  The document is still read back after the write, so a write still fails
+  when the storage no longer has it. Copies left by earlier versions stay.
+* iOS: `openFileForCreate` no longer leaves a copy of the created file in
+  the temporary directory.
+
 ## 2.3.0
 
 * Android: `writeFile` / `writeFileWithIdentifier` (and the initial write

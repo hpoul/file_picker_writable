@@ -290,54 +290,84 @@ class FilePickerWritableImpl(
 
     val contentResolver = context.contentResolver
 
-    return run {
-      var persistable = false
-      if (attemptPersistablePermission) {
-        try {
-          val takeFlags: Int = Intent.FLAG_GRANT_READ_URI_PERMISSION or
-            Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-          contentResolver.takePersistableUriPermission(fileUri, takeFlags)
-          persistable = true
-        } catch (e: SecurityException) {
-          plugin.logDebug("Couldn't take persistable URI permission on $fileUri", e)
+    val fileInfo =
+      takeFileInfo(fileUri, attemptPersistablePermission, fileNameFallback)
+
+    // createTempFile requires a prefix of at least 3 characters; a
+    // one- or two-character display name would throw here.
+    val tempPrefix = fileInfo.getValue("fileName").take(20).padEnd(3, '_')
+    val tempFile = File.createTempFile(tempPrefix, null, context.cacheDir)
+    plugin.logDebug("Copy file $fileUri to $tempFile")
+    try {
+      contentResolver.openInputStream(fileUri).use { input ->
+        requireNotNull(input)
+        tempFile.outputStream().use { output ->
+          input.copyTo(output)
         }
       }
+    } catch (e: Exception) {
+      // Don't orphan the temp file when the copy fails.
+      tempFile.delete()
+      throw e
+    }
+    return fileInfo + ("path" to tempFile.absolutePath)
+  }
 
-      val fileName = if (fileNameFallback != null) {
-        try {
-          readFileInfo(fileUri, contentResolver)
-        } catch (e: Exception) {
-          plugin.logDebug("Couldn't read display name for $fileUri, using fallback.", e)
-          fileNameFallback
-        }
-      } else {
-        readFileInfo(fileUri, contentResolver)
-      }
+  /**
+   * The `FileInfo` fields for the document at [fileUri], after trying to
+   * persist the permission on it. Without a `path`: nothing is copied.
+   */
+  @WorkerThread
+  private fun takeFileInfo(
+    fileUri: Uri,
+    attemptPersistablePermission: Boolean = true,
+    fileNameFallback: String? = null
+  ): Map<String, String> {
+    val contentResolver = requireContext().contentResolver
 
-      // createTempFile requires a prefix of at least 3 characters; a
-      // one- or two-character display name would throw here.
-      val tempPrefix = fileName.take(20).padEnd(3, '_')
-      val tempFile = File.createTempFile(tempPrefix, null, context.cacheDir)
-      plugin.logDebug("Copy file $fileUri to $tempFile")
+    var persistable = false
+    if (attemptPersistablePermission) {
       try {
-        contentResolver.openInputStream(fileUri).use { input ->
-          requireNotNull(input)
-          tempFile.outputStream().use { output ->
-            input.copyTo(output)
-          }
-        }
-      } catch (e: Exception) {
-        // Don't orphan the temp file when the copy fails.
-        tempFile.delete()
-        throw e
+        val takeFlags: Int = Intent.FLAG_GRANT_READ_URI_PERMISSION or
+          Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        contentResolver.takePersistableUriPermission(fileUri, takeFlags)
+        persistable = true
+      } catch (e: SecurityException) {
+        plugin.logDebug("Couldn't take persistable URI permission on $fileUri", e)
       }
-      mapOf(
-        "path" to tempFile.absolutePath,
-        "identifier" to fileUri.toString(),
-        "persistable" to persistable.toString(),
-        "fileName" to fileName,
-        "uri" to fileUri.toString()
-      )
+    }
+
+    val fileName = if (fileNameFallback != null) {
+      try {
+        readFileInfo(fileUri, contentResolver)
+      } catch (e: Exception) {
+        plugin.logDebug("Couldn't read display name for $fileUri, using fallback.", e)
+        fileNameFallback
+      }
+    } else {
+      readFileInfo(fileUri, contentResolver)
+    }
+
+    return mapOf(
+      "identifier" to fileUri.toString(),
+      "persistable" to persistable.toString(),
+      "fileName" to fileName,
+      "uri" to fileUri.toString()
+    )
+  }
+
+  /**
+   * Reads the document at [fileUri] to its end and keeps nothing. Throws
+   * when the provider no longer has it or cannot serve all of it.
+   */
+  @WorkerThread
+  private fun requireReadable(fileUri: Uri) {
+    requireContext().contentResolver.openInputStream(fileUri).use { input ->
+      requireNotNull(input)
+      val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+      while (input.read(buffer) >= 0) {
+        // Only whether it can be read matters.
+      }
     }
   }
 
@@ -409,7 +439,11 @@ class FilePickerWritableImpl(
       throw FilePickerException("File at source not found. $file")
     }
     writeDocument(requireContext().contentResolver, fileUri, file)
-    return copyContentUriAndReturnFileInfo(fileUri)
+    val fileInfo = takeFileInfo(fileUri)
+    // A provider can accept the write and then not have the document. The
+    // caller must hear about that, but gets no copy: nobody would delete it.
+    requireReadable(fileUri)
+    return fileInfo
   }
 
   /**

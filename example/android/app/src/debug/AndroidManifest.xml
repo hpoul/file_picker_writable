@@ -3,4 +3,11 @@
          to allow setting breakpoints, to provide hot reload, etc.
     -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <application>
+        <!-- Documents for integration_test/. Only this app can reach them. -->
+        <provider
+            android:name=".TestDocumentsProvider"
+            android:authorities="${applicationId}.testdocuments"
+            android:exported="false" />
+    </application>
 </manifest>

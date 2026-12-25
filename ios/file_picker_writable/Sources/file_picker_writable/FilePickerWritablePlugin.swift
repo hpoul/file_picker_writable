@@ -1329,10 +1329,13 @@ extension FilePickerWritablePlugin: UIDocumentPickerDelegate {
           //                }
           try _writeFile(path: path, destination: targetFile, skipDestinationStartAccess: true)
 
+          // Read the created file back, but don't keep the copy: the caller
+          // gets no path to it, so nobody else would delete it.
           let tempFile = try _copyToTempDirectory(url: targetFile)
+          defer { try? FileManager.default.removeItem(at: tempFile) }
           // Get bookmark *after* ensuring file has been created!
           let bookmark = try targetFile.bookmarkData()
-          _sendFilePickerResult(_fileInfoResult(tempFile: tempFile, originalURL: targetFile, bookmark: bookmark))
+          _sendFilePickerResult(_fileInfoResult(tempFile: sourceFile, originalURL: targetFile, bookmark: bookmark))
           return
         }
         try _sendFilePickerResult(_prepareUrlForReading(url: url, persistable: true))
