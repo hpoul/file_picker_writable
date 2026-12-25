@@ -1,4 +1,4 @@
-## Unreleased
+## 2.3.1
 
 * Android: `writeFile`, `writeFileWithIdentifier` and `openFileForCreate` no
   longer leave a copy of the written document in the app's cache directory.
