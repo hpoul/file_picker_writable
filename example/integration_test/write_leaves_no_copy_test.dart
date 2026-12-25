@@ -17,12 +17,14 @@ void main() {
 
   late Directory cache;
   late Directory sources;
+  late Directory documents;
 
   setUp(() async {
     cache = await getTemporaryDirectory();
-    sources = await (await getApplicationSupportDirectory()).createTemp(
-      'sources',
-    );
+    final support = await getApplicationSupportDirectory();
+    sources = await support.createTemp('sources');
+    // Where TestDocumentsProvider keeps its documents.
+    documents = Directory(path.join(support.path, 'test-documents'));
   });
 
   tearDown(() async {
@@ -37,6 +39,9 @@ void main() {
 
   Future<File> sourceOf(Uint8List bytes) =>
       File(path.join(sources.path, 'source')).writeAsBytes(bytes, flush: true);
+
+  Future<Uint8List> storedAs(String name) =>
+      File(path.join(documents.path, name)).readAsBytes();
 
   testWidgets('writing leaves no copy in the cache directory', (_) async {
     const name = 'kept.kdbx';
@@ -55,20 +60,18 @@ void main() {
       expect(info.identifier, identifier);
       expect(info.fileName, name);
       expect(await source.readAsBytes(), bytes, reason: 'source is untouched');
-      final stored = await FilePickerWritable().readFile(
-        identifier: identifier,
-        reader: (_, file) => file.readAsBytes(),
-      );
-      expect(stored, bytes);
+      expect(await storedAs(name), bytes);
     }
-    // readFile deletes its copy without waiting for it.
-    await Future<void>.delayed(const Duration(seconds: 1));
     expect(copiesOf(name).difference(before), isEmpty);
-  });
+  }, skip: !Platform.isAndroid);
 
   testWidgets('writing fails when the document cannot be read back', (_) async {
     const name = 'lost.kdbx';
     final before = copiesOf(name);
+    final leftover = File(path.join(documents.path, name));
+    if (leftover.existsSync()) {
+      await leftover.delete();
+    }
     final source = await sourceOf(Uint8List.fromList([1, 2, 3]));
     await expectLater(
       FilePickerWritable().writeFileWithIdentifier(
@@ -77,7 +80,8 @@ void main() {
       ),
       throwsA(isA<PlatformException>()),
     );
+    expect(await storedAs(name), [1, 2, 3], reason: 'only reading failed');
     expect(await source.readAsBytes(), [1, 2, 3]);
     expect(copiesOf(name).difference(before), isEmpty);
-  });
+  }, skip: !Platform.isAndroid);
 }
