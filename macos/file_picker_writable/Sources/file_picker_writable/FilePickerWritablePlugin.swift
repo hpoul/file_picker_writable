@@ -11,6 +11,8 @@ public class FilePickerWritablePlugin: NSObject, FlutterPlugin {
     private let eventChannel: FlutterEventChannel
     private var _eventSink: FlutterEventSink? = nil
     private var _eventQueue: [[String: String]] = []
+    private let _links = WaitingLinks()
+    private var _handlesEvent = false
 
     init(with registrar: FlutterPluginRegistrar) {
         channel = FlutterMethodChannel(name: "design.codeux.file_picker_writable", binaryMessenger: registrar.messenger)
@@ -18,25 +20,35 @@ public class FilePickerWritablePlugin: NSObject, FlutterPlugin {
         super.init()
         registrar.addMethodCallDelegate(self, channel: channel)
         eventChannel.setStreamHandler(self)
-        NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleEvent(_:with:)), forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL))
+        if NSApplication.shared.delegate is FlutterAppLifecycleProvider {
+            // AppKit takes the Apple Event over for `application(_:open:)` of
+            // FlutterAppDelegate, so a handler for the event gets nothing.
+            registrar.addApplicationDelegate(self)
+        } else {
+            _handlesEvent = true
+            NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleEvent(_:with:)), forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL))
+        }
     }
-    
+
     deinit {
-        NSAppleEventManager.shared().removeEventHandler(forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL))
+        if _handlesEvent {
+            NSAppleEventManager.shared().removeEventHandler(forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL))
+        }
     }
-    
+
     @objc
     private func handleEvent(_ event: NSAppleEventDescriptor, with replyEvent: NSAppleEventDescriptor) {
-        print("Got event. \(event)")
         guard let urlString = event.paramDescriptor(forKeyword: AEKeyword(keyDirectObject))?.stringValue else { return }
         guard let url = URL(string: urlString) else { return }
-        print(url)
-        channel.invokeMethod("handleUri", arguments: url.absoluteString)
+        _links.open([url])
     }
-    
+
     public func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
         switch call.method {
         case "init":
+            _links.start { [channel] url in
+                channel.invokeMethod("handleUri", arguments: url.absoluteString)
+            }
             result("macOS " + ProcessInfo.processInfo.operatingSystemVersionString)
         default:
             result(FlutterMethodNotImplemented)
@@ -44,6 +56,15 @@ public class FilePickerWritablePlugin: NSObject, FlutterPlugin {
     }
 }
 
+
+extension FilePickerWritablePlugin: FlutterAppLifecycleDelegate {
+    /// Never claims the links. Dart decides later whether it wants one, and
+    /// plugins which are asked after this one would not get their own.
+    public func handleOpen(_ urls: [URL]) -> Bool {
+        _links.open(urls)
+        return false
+    }
+}
 
 extension FilePickerWritablePlugin: FlutterStreamHandler {
     public func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink) -> FlutterError? {

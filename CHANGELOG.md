@@ -1,3 +1,13 @@
+## Unreleased
+
+* macOS: links reach the handlers of `registerUriHandler` again, also when
+  they start the app. AppKit had replaced the plugin's handler for the
+  Apple Event, because `FlutterAppDelegate` implements
+  `application(_:open:)`. The plugin now uses `handleOpen` and never claims
+  a link, so other plugins get it as well.
+* Links are no longer logged, only their scheme. At the end of a sign-in
+  they contain a code.
+
 ## 2.3.1
 
 * Android: `writeFile`, `writeFileWithIdentifier` and `openFileForCreate` no

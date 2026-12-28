@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Host unit tests for the Foundation-only iOS sources. The plugin's Swift
+# Host unit tests for the Foundation-only iOS and macOS sources. The plugin's Swift
 # package depends on the Flutter framework, so `swift test` cannot run
 # there; these files compile on their own with swiftc instead.
 set -euo pipefail
@@ -32,3 +32,9 @@ swiftc -parse-as-library \
   ios/test/EntryStateDecisionTests.swift \
   -o "$out/entry_state_decision_tests"
 "$out/entry_state_decision_tests"
+
+swiftc -parse-as-library \
+  macos/file_picker_writable/Sources/file_picker_writable/WaitingLinks.swift \
+  macos/test/WaitingLinksTests.swift \
+  -o "$out/waiting_links_tests"
+"$out/waiting_links_tests"

@@ -338,7 +338,10 @@ class FilePickerWritable {
 
   FilePickerWritable._() {
     _channel.setMethodCallHandler((call) async {
-      _logger.fine('Got method call: {$call}');
+      // At the end of a sign-in the uri contains a code.
+      _logger.fine(
+        'Got method call: {${call.method == 'handleUri' ? call.method : call}}',
+      );
       try {
         if (call.method == 'openFile') {
           final result = (call.arguments as Map<dynamic, dynamic>)
@@ -1307,7 +1310,7 @@ class FilePickerState {
     FilePickerEventLambda(
       (handler) => handler.handleUri(uri),
       () => null,
-      debugMessage: 'handleUri($uri)',
+      debugMessage: 'handleUri',
     ),
   );
 
