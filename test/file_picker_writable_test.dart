@@ -63,17 +63,20 @@ void main() {
     state.registerUriHandler(handler);
     addTearDown(() => state.removeUriHandler(handler));
     const link = 'sample://links/code?code=sample-code';
-    Future<void> open() => messenger.handlePlatformMessage(
+    Future<void> open(String link) => messenger.handlePlatformMessage(
           channel.name,
-          channel.codec.encodeMethodCall(const MethodCall('handleUri', link)),
+          channel.codec.encodeMethodCall(MethodCall('handleUri', link)),
           (_) {},
         );
-    await open();
+    await open(link);
+    // Swift accepts this one, Dart does not.
+    await open('sample://[1.2.3.4]/?code=sample-code');
     fail = true;
-    await open();
+    await open(link);
 
     expect(links, [Uri.parse(link)]);
     expect(log, contains(contains('handleUri')));
+    expect(log, contains(contains('Not a valid uri.')));
     expect(log.join('\n'), isNot(contains('sample-code')));
   });
 

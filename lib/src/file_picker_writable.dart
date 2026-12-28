@@ -351,9 +351,12 @@ class FilePickerWritable {
           await _filePickerState._fireFileOpenHandlers(fileInfo, file);
           return true;
         } else if (call.method == 'handleUri') {
-          await _filePickerState._fireUriHandlers(
-            Uri.parse(call.arguments as String),
-          );
+          final uri = Uri.tryParse(call.arguments as String);
+          if (uri == null) {
+            // The exception of Uri.parse would quote the link in the log.
+            throw const FormatException('Not a valid uri.');
+          }
+          await _filePickerState._fireUriHandlers(uri);
           return true;
         } else if (call.method == 'handleError') {
           await _filePickerState._fireErrorEvent(

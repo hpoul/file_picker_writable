@@ -20,7 +20,9 @@ public class FilePickerWritablePlugin: NSObject, FlutterPlugin {
         super.init()
         registrar.addMethodCallDelegate(self, channel: channel)
         eventChannel.setStreamHandler(self)
-        if NSApplication.shared.delegate is FlutterAppLifecycleProvider {
+        let delegate = NSApplication.shared.delegate
+        if delegate is FlutterAppLifecycleProvider,
+           delegate?.responds(to: #selector(NSApplicationDelegate.application(_:open:))) == true {
             // AppKit takes the Apple Event over for `application(_:open:)` of
             // FlutterAppDelegate, so a handler for the event gets nothing.
             registrar.addApplicationDelegate(self)
