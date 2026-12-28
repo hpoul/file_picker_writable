@@ -1,4 +1,4 @@
-## Unreleased
+## 2.4.0
 
 * macOS: links with a custom scheme reach the handlers of
   `registerUriHandler` again, also when they start the app. AppKit had
