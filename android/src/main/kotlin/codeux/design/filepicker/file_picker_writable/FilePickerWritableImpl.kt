@@ -1911,12 +1911,16 @@ class FilePickerWritableImpl(
     ContentResolver.SCHEME_ANDROID_RESOURCE
   )
 
+  /** Only the scheme of a link: at the end of a sign-in it contains a code. */
+  private fun loggable(uri: Uri): String =
+    if (uri.scheme in CONTENT_PROVIDER_SCHEMES) uri.toString() else "${uri.scheme}:…"
+
   @MainThread
   override fun onNewIntent(intent: Intent): Boolean {
     val data = intent.data
     val scheme = data?.scheme
 
-    plugin.logDebug("onNewIntent($data)")
+    plugin.logDebug("onNewIntent(${data?.let(::loggable)})")
     if (data == null) {
       return false
     }
@@ -1946,7 +1950,7 @@ class FilePickerWritableImpl(
     try {
       handleUri(uri)
     } catch (exception: Exception) {
-      plugin.logDebug("Error while handling intent for $uri", exception)
+      plugin.logDebug("Error while handling intent for ${loggable(uri)}", exception)
     }
   }
 

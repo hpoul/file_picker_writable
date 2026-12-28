@@ -1,3 +1,19 @@
+## 2.4.0
+
+* macOS: links with a custom scheme reach the handlers of
+  `registerUriHandler` again, also when they start the app. AppKit had
+  replaced the plugin's handler for the Apple Event, because
+  `FlutterAppDelegate` implements `application(_:open:)`. The plugin now
+  uses `handleOpen` and never claims a link, so other plugins get it as
+  well.
+* macOS: an app which passes links on to Dart itself, because the plugin
+  didn't, has to remove that when it updates. Otherwise each link arrives
+  twice.
+* macOS: links still don't arrive in an app which also contains `app_links`,
+  as that takes them over.
+* Links are no longer logged, only their scheme. At the end of a sign-in
+  they contain a code.
+
 ## 2.3.1
 
 * Android: `writeFile`, `writeFileWithIdentifier` and `openFileForCreate` no

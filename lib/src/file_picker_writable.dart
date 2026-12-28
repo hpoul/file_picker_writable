@@ -338,7 +338,10 @@ class FilePickerWritable {
 
   FilePickerWritable._() {
     _channel.setMethodCallHandler((call) async {
-      _logger.fine('Got method call: {$call}');
+      // At the end of a sign-in the uri contains a code.
+      _logger.fine(
+        'Got method call: {${call.method == 'handleUri' ? call.method : call}}',
+      );
       try {
         if (call.method == 'openFile') {
           final result = (call.arguments as Map<dynamic, dynamic>)
@@ -348,9 +351,12 @@ class FilePickerWritable {
           await _filePickerState._fireFileOpenHandlers(fileInfo, file);
           return true;
         } else if (call.method == 'handleUri') {
-          await _filePickerState._fireUriHandlers(
-            Uri.parse(call.arguments as String),
-          );
+          final uri = Uri.tryParse(call.arguments as String);
+          if (uri == null) {
+            // The exception of Uri.parse would quote the link in the log.
+            throw const FormatException('Not a valid uri.');
+          }
+          await _filePickerState._fireUriHandlers(uri);
           return true;
         } else if (call.method == 'handleError') {
           await _filePickerState._fireErrorEvent(
@@ -1307,7 +1313,7 @@ class FilePickerState {
     FilePickerEventLambda(
       (handler) => handler.handleUri(uri),
       () => null,
-      debugMessage: 'handleUri($uri)',
+      debugMessage: 'handleUri',
     ),
   );
 

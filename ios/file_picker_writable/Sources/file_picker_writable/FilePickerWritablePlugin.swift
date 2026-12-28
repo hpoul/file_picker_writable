@@ -1355,7 +1355,7 @@ extension FilePickerWritablePlugin: UIDocumentPickerDelegate {
 // application delegate methods..
 extension FilePickerWritablePlugin: FlutterApplicationLifeCycleDelegate, FlutterSceneLifeCycleDelegate {
   public func application(_ application: UIApplication, open url: URL, options: [UIApplication.OpenURLOptionsKey: Any] = [:]) -> Bool {
-    logDebug("Opening URL \(url) - options: \(options)")
+    logDebug("Opening URL \(_loggable(url)) - options: \(options)")
     let persistable: Bool
     if #available(iOS 9.0, *) {
       // Will be true for files received by "Open in", false for "Copy to"
@@ -1368,7 +1368,7 @@ extension FilePickerWritablePlugin: FlutterApplicationLifeCycleDelegate, Flutter
   }
     
   public func application(_ application: UIApplication, handleOpen url: URL) -> Bool {
-    logDebug("handleOpen for \(url)")
+    logDebug("handleOpen for \(_loggable(url))")
     // This is an old API predating open-in-place support(?)
     return _handle(url: url, persistable: false)
   }
@@ -1383,7 +1383,7 @@ extension FilePickerWritablePlugin: FlutterApplicationLifeCycleDelegate, Flutter
     if let urlContexts = connectionOptions?.urlContexts {
       // Set order is undefined: sort for deterministic processing order.
       for context in urlContexts.sorted(by: { $0.url.absoluteString < $1.url.absoluteString }) {
-        logDebug("attempting to handle \(context.url)")
+        logDebug("attempting to handle \(_loggable(context.url))")
         handled = _handle(url: context.url, persistable: context.options.openInPlace) || handled
       }
     }
@@ -1395,12 +1395,17 @@ extension FilePickerWritablePlugin: FlutterApplicationLifeCycleDelegate, Flutter
     logDebug("openURLContexts for \(URLContexts.count) items")
     // Set order is undefined: sort for deterministic processing order.
     for context in URLContexts.sorted(by: { $0.url.absoluteString < $1.url.absoluteString }) {
-      logDebug("attempting to handle \(context.url)")
+      logDebug("attempting to handle \(_loggable(context.url))")
       handled = _handle(url: context.url, persistable: context.options.openInPlace) || handled
     }
     return handled
   }
     
+  /// Only the scheme of a link: at the end of a sign-in it contains a code.
+  private func _loggable(_ url: URL) -> String {
+    url.isFileURL ? url.absoluteString : "\(url.scheme ?? ""):…"
+  }
+
   private func _handle(url: URL, persistable: Bool) -> Bool {
 //        if (!url.isFileURL) {
 //            logDebug("url \(url) is not a file url. ignoring it for now.")
